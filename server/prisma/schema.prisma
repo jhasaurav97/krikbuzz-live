@@ -1,0 +1,175 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DATABASE_URL_UNPOOLED")
+}
+
+enum UserRole {
+  FAN
+  ADMIN
+}
+
+enum MatchStatus {
+  UPCOMING
+  LIVE
+  COMPLETED
+}
+
+enum PlayerRole {
+  BATTER
+  BOWLER
+  ALL_ROUNDER
+  WICKET_KEEPER
+}
+
+enum PredictionBucket {
+  ZERO_TO_FIVE @map("0-5")
+  SIX_TO_TEN   @map("6-10")
+  ELEVEN_PLUS  @map("11+")
+}
+
+enum ExtraType {
+  WIDE
+  NO_BALL
+  BYE
+  LEG_BYE
+  PENALTY
+}
+
+model User {
+  id           String        @id @default(uuid()) @db.Uuid
+  email        String        @unique @db.VarChar(320)
+  passwordHash String        @map("password_hash") @db.VarChar(255)
+  name         String        @db.VarChar(100)
+  role         UserRole      @default(FAN)
+  createdAt    DateTime      @default(now()) @map("created_at")
+  updatedAt    DateTime      @updatedAt @map("updated_at")
+  predictions  Prediction[]
+  chatMessages ChatMessage[]
+
+  @@index([role])
+  @@map("users")
+}
+
+model Match {
+  id             String        @id @db.VarChar(64)
+  title          String        @db.VarChar(160)
+  status         MatchStatus   @default(UPCOMING)
+  cycle          Int           @default(1)
+  startsAt       DateTime?     @map("starts_at")
+  createdAt      DateTime      @default(now()) @map("created_at")
+  updatedAt      DateTime      @updatedAt @map("updated_at")
+  ballSequence   Int           @default(0) @map("ball_sequence")
+  currentInnings Int           @default(1) @map("current_innings")
+  currentOver    Int           @default(0) @map("current_over")
+  balls          Ball[]
+  players        MatchPlayer[]
+  predictions    Prediction[]
+  chatMessages   ChatMessage[]
+
+  @@index([status])
+  @@index([startsAt])
+  @@index([status, startsAt])
+  @@index([status, cycle, currentInnings, currentOver])
+  @@map("matches")
+}
+
+model Player {
+  id           String        @id @default(uuid()) @db.Uuid
+  name         String        @db.VarChar(120)
+  team         String        @db.VarChar(120)
+  role         PlayerRole
+  createdAt    DateTime      @default(now()) @map("created_at")
+  matchLinks   MatchPlayer[]
+  strikerBalls Ball[]        @relation("striker")
+  bowlerBalls  Ball[]        @relation("bowler")
+
+  @@index([team])
+  @@index([name])
+  @@map("players")
+}
+
+model MatchPlayer {
+  matchId      String @map("match_id") @db.VarChar(64)
+  playerId     String @map("player_id") @db.Uuid
+  battingOrder Int?   @map("batting_order")
+  match        Match  @relation(fields: [matchId], references: [id], onDelete: Cascade)
+  player       Player @relation(fields: [playerId], references: [id], onDelete: Cascade)
+
+  @@id([matchId, playerId])
+  @@index([playerId])
+  @@map("match_players")
+}
+
+model Ball {
+  id              String     @id @default(uuid()) @db.Uuid
+  matchId         String     @map("match_id") @db.VarChar(64)
+  cycle           Int
+  sequence        Int
+  innings         Int
+  over            Int
+  delivery        Int
+  batterRuns      Int        @default(0) @map("batter_runs")
+  extraRuns       Int        @default(0) @map("extra_runs")
+  isLegalDelivery Boolean    @default(true) @map("is_legal_delivery")
+  extraType       ExtraType? @map("extra_type")
+  isWicket        Boolean    @default(false) @map("is_wicket")
+  strikerId       String?    @map("striker_id") @db.Uuid
+  bowlerId        String?    @map("bowler_id") @db.Uuid
+  aiCommentary    String?    @map("ai_commentary") @db.Text
+  createdAt       DateTime   @default(now()) @map("created_at")
+  match           Match      @relation(fields: [matchId], references: [id], onDelete: Cascade)
+  striker         Player?    @relation("striker", fields: [strikerId], references: [id], onDelete: SetNull)
+  bowler          Player?    @relation("bowler", fields: [bowlerId], references: [id], onDelete: SetNull)
+
+  // Sequence is the globally increasing delivery number within one match.
+  @@unique([matchId, sequence])
+  @@index([matchId, cycle, sequence])
+  @@index([matchId, cycle, innings, over, delivery])
+  @@index([matchId, cycle, innings, isLegalDelivery])
+  @@index([matchId, cycle, innings, over, isLegalDelivery])
+  @@index([strikerId])
+  @@index([bowlerId])
+  @@map("balls")
+}
+
+model Prediction {
+  id            String           @id @default(uuid()) @db.Uuid
+  matchId       String           @map("match_id") @db.VarChar(64)
+  cycle         Int
+  innings       Int
+  over          Int
+  bucket        PredictionBucket
+  predictedById String           @map("predicted_by_id") @db.Uuid
+  awardedPoints Int              @default(0) @map("awarded_points")
+  resolvedAt    DateTime?        @map("resolved_at")
+  createdAt     DateTime         @default(now()) @map("created_at")
+  match         Match            @relation(fields: [matchId], references: [id], onDelete: Cascade)
+  predictedBy   User             @relation(fields: [predictedById], references: [id], onDelete: Restrict)
+
+  // One user can submit one bucket prediction for a specific over in a cycle.
+  @@unique([matchId, cycle, innings, over, predictedById])
+  @@index([matchId, cycle, innings, over, resolvedAt])
+  @@index([matchId, cycle, resolvedAt])
+  @@index([matchId, predictedById, awardedPoints])
+  @@index([predictedById, awardedPoints])
+  @@map("predictions")
+}
+
+model ChatMessage {
+  id        String   @id @default(uuid()) @db.Uuid
+  matchId   String   @map("match_id") @db.VarChar(64)
+  authorId  String?  @map("author_id") @db.Uuid
+  body      String   @db.Text
+  createdAt DateTime @default(now()) @map("created_at")
+  match     Match    @relation(fields: [matchId], references: [id], onDelete: Cascade)
+  author    User?    @relation(fields: [authorId], references: [id], onDelete: SetNull)
+
+  @@index([matchId, createdAt])
+  @@index([authorId])
+  @@map("chat_messages")
+}

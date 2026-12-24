@@ -1,10 +1,37 @@
 import express from 'express';
 
-export const app = express();
+import { prisma } from './lib/prisma.js';
+import { errorHandler } from './middleware/error-handler.js';
+import { createAuthRouter } from './routes/auth.routes.js';
+import { createMatchRouter } from './routes/match.routes.js';
+import { PrismaMatchRepository } from './repositories/match.repository.js';
+import { PrismaUserRepository } from './repositories/user.repository.js';
+import { AuthService } from './services/auth.service.js';
+import { MatchService } from './services/match.service.js';
 
-app.disable('x-powered-by');
-app.use(express.json());
+export type AppDependencies = {
+  authService?: Pick<AuthService, 'signup' | 'login'>;
+  matchService?: Pick<MatchService, 'listMatches'>;
+};
 
-app.get('/api/health', (_request, response) => {
-  response.json({ status: 'ok' });
-});
+export function createApp(dependencies: AppDependencies = {}) {
+  const authService = dependencies.authService ?? new AuthService(new PrismaUserRepository(prisma));
+  const matchService =
+    dependencies.matchService ?? new MatchService(new PrismaMatchRepository(prisma));
+  const application = express();
+
+  application.disable('x-powered-by');
+  application.use(express.json());
+
+  application.get('/api/health', (_request, response) => {
+    response.json({ status: 'ok' });
+  });
+
+  application.use('/api/auth', createAuthRouter(authService));
+  application.use('/api/matches', createMatchRouter(matchService));
+  application.use(errorHandler);
+
+  return application;
+}
+
+export const app = createApp();
