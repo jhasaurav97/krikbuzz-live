@@ -11,7 +11,8 @@ import { MatchService } from './services/match.service.js';
 
 export type AppDependencies = {
   authService?: Pick<AuthService, 'signup' | 'login'>;
-  matchService?: Pick<MatchService, 'listMatches'>;
+  matchService?: Pick<MatchService, 'listMatches'> &
+    Partial<Pick<MatchService, 'getBalls' | 'simulate'>>;
 };
 
 export function createApp(dependencies: AppDependencies = {}) {

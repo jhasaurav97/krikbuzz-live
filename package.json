@@ -21,7 +21,8 @@
     "db:deploy": "npm run db:deploy --workspace server",
     "db:seed": "npm run db:seed --workspace server",
     "format": "prettier --write .",
-    "format:check": "prettier --check ."
+    "format:check": "prettier --check .",
+    "ws:load-test": "node scripts/ws-load-test.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.1",

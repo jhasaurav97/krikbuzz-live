@@ -2,9 +2,9 @@
 
 AI-powered real-time cricket match centre with live scoring, predictions and fan engagement.
 
-## Phase 2
+## Phase 3
 
-Phase 2 adds the PostgreSQL/Prisma data model, password-based authentication, JWT bearer middleware, protected match listing, centralized errors, rate limiting, and automated tests. The simulator, WebSocket hub, predictions, chat, and AI features remain intentionally out of scope.
+Phase 3 adds a restart-safe deterministic T20 simulator, persistent deliveries, public match/ball reads, admin-only manual simulation, and native WebSockets. The demo match is seeded LIVE with two stable fictional 11-player teams and runs one delivery every 2.5 seconds when the server is running. Predictions, chat, AI, and frontend live-score UI remain deferred.
 
 ## Requirements
 
@@ -40,7 +40,26 @@ Set `ADMIN_EMAIL`, `ADMIN_NAME`, and `ADMIN_PASSWORD` only in the local environm
 npm run db:seed
 ```
 
-The seed uses upserts, requires an admin password of at least 12 characters, always creates/updates the configured account as `ADMIN`, and ensures the permanent `demo` match exists. Public signup always creates `FAN` users.
+The seed requires an admin password of at least 12 characters, creates the configured account on first use, preserves an existing `ADMIN` password, and refuses to promote an existing `FAN` account. It ensures the permanent `demo` match exists without resetting delivery history or an active score. Public signup always creates `FAN` users.
+
+### Phase 3 contracts
+
+- `GET /api/matches` is public and returns match summaries with a persisted scoreboard snapshot.
+- `GET /api/matches/:id/balls?since=0` is public and returns `{ "balls": [...] }` in ascending `seq` order.
+- `POST /api/matches/:id/simulate` requires an `ADMIN` bearer token.
+- WebSocket clients connect to `/ws?matchId=demo&since=<seq>`. Messages have `type: "ball"`, an increasing `seq`, delivery/player details, and a scoreboard snapshot.
+
+Apply the checked-in Phase 3 migration with `npm run db:deploy` only after reviewing it in the target environment. The server takes a row lock, writes the delivery and continuation snapshot in one transaction, and broadcasts only after commit.
+
+### WebSocket load test
+
+With a running server and seeded database:
+
+```bash
+npm run ws:load-test -- ws://localhost:3000/ws?matchId=demo&since=0 50 15000
+```
+
+The script reports received/unique sequences, duplicates, missing sequence gaps, reconnects, and measured p50/p95 delivery latency. It is an integration tool and must be run against a real server; it is not a mocked test.
 
 ## Verification
 

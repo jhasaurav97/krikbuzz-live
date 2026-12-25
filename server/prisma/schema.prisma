@@ -66,6 +66,7 @@ model Match {
   ballSequence   Int           @default(0) @map("ball_sequence")
   currentInnings Int           @default(1) @map("current_innings")
   currentOver    Int           @default(0) @map("current_over")
+  simulationState Json?        @map("simulation_state")
   balls          Ball[]
   players        MatchPlayer[]
   predictions    Prediction[]
