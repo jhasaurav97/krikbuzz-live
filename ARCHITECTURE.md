@@ -57,6 +57,8 @@ On restart, the simulator reads the persisted snapshot and sequence rather than 
 
 Neon application traffic uses the pooled `DATABASE_URL`. Prisma migrations should use the direct `DATABASE_URL_UNPOOLED`. The checked-in migration is generated from the Prisma schema and should be reviewed/applied on a disposable or feature branch before production. No database connection, migration, reset, or destructive operation is performed as part of this Phase 2 setup.
 
-## Deliberately deferred
+## Current limitations
 
-Predictions, chat, AI calls, and authentication UI remain deferred. The generator and scoreboard event shape are integration points for those later phases.
+Predictions lock on the match row before the first delivery of an over, including illegal deliveries, and are settled once using batter runs plus extras. Chat is persisted only after provider moderation approves it and is rate-limited per user. `LlmProvider` keeps credentials server-side and isolates moderation, commentary, and grounded Q&A from scoring. AI commentary is best-effort and asynchronous: provider failures do not block or fabricate a fallback commentary line.
+
+The load test keeps a separate sequence set for every client and reconnects every second client from its last sequence. Replay and live latency are reported separately. A real PostgreSQL database is required to verify transaction isolation, row locks, and concurrent prediction races; those database tests are documented but not executed in the local unit suite.

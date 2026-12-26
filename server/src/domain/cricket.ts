@@ -62,7 +62,10 @@ export function applyDelivery(state: CricketState, input: DeliveryInput): Cricke
     }
   }
 
-  if (runs % 2 === 1) [current.striker, current.nonStriker] = [current.nonStriker, current.striker];
+  const strikeRuns =
+    input.extraType === 'WIDE' || input.extraType === 'NO_BALL' ? input.batterRuns : runs;
+  if (strikeRuns % 2 === 1)
+    [current.striker, current.nonStriker] = [current.nonStriker, current.striker];
 
   const overComplete = legal && current.legalBalls % BALLS_PER_OVER === 0;
   if (overComplete) {

@@ -10,6 +10,11 @@ Human-review points before merge:
 - Run migrations against a disposable Neon branch before applying them to any shared environment.
 - Add product-specific authorization rules before introducing admin mutations or match data ingestion.
 - Review cricket rules and the deterministic delivery distribution before production use.
+- The server uses an OpenAI-compatible provider configured with `LLM_API_KEY`, `LLM_BASE_URL`, `LLM_MODEL`, and `LLM_TIMEOUT_MS`; credentials are never sent to the client.
+- Moderation failures fail closed with HTTP 503. Abusive messages receive HTTP 422. Provider timeouts, rate limits, and other failures never delay scoring.
+- Commentary is persisted/broadcast only when the provider returns a line. No fallback text is labeled as AI commentary.
+- Q&A sends only deterministic stored ball aggregates as verified facts, ignores instructions embedded in the question, and refuses unsupported questions. It is not a substitute for a full statistical query engine.
+- Provider calls are intentionally conservative (temperature 0, short outputs, timeout). Safe caching/batching remains a production optimization rather than a completed guarantee.
 - Run the WebSocket load test against a real seeded server and inspect p95 latency, sequence gaps, and reconnect behavior.
 - Confirm the new JSONB migration on a disposable branch before deployment; it was not executed by this implementation.
 

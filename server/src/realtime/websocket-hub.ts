@@ -2,6 +2,14 @@ import type { Server } from 'node:http';
 import { WebSocket, WebSocketServer } from 'ws';
 import type { BallEvent } from '../services/match.service.js';
 
+export type RealtimeEvent =
+  | BallEvent
+  | {
+      type: 'leaderboard' | 'chat' | 'commentary';
+      seq?: number;
+      [key: string]: unknown;
+    };
+
 type Client = WebSocket & {
   isAlive?: boolean;
   replaying?: boolean;
@@ -46,9 +54,9 @@ export class WebSocketHub {
         }
     }, 30_000);
   }
-  broadcast(matchId: string, event: BallEvent): void {
+  broadcast(matchId: string, event: RealtimeEvent): void {
     for (const client of this.rooms.get(matchId) ?? []) {
-      if (client.replaying) {
+      if (client.replaying && event.type === 'ball') {
         client.pending.push(event);
         continue;
       }
@@ -88,14 +96,15 @@ export class WebSocketHub {
       client.close(1011, 'replay failed');
     }
   }
-  private send(client: Client, event: BallEvent): void {
+  private send(client: Client, event: RealtimeEvent): void {
     if (client.readyState !== WebSocket.OPEN) return;
-    if (event.seq <= client.lastSeq) return;
+    if (event.type === 'ball' && typeof event.seq === 'number' && event.seq <= client.lastSeq)
+      return;
     if (client.bufferedAmount > 1024 * 1024) {
       client.terminate();
       return;
     }
     client.send(JSON.stringify(event));
-    client.lastSeq = event.seq;
+    if (event.type === 'ball' && typeof event.seq === 'number') client.lastSeq = event.seq;
   }
 }

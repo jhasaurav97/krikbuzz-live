@@ -9,6 +9,15 @@ describe('deterministic cricket engine', () => {
     expect(state.inningsStates[0].legalBalls).toBe(0);
     expect(state.inningsStates[0].runs).toBe(3);
   });
+  it('does not rotate for the automatic wide/no-ball extra', () => {
+    let state = initialCricketState();
+    state = applyDelivery(state, { batterRuns: 0, extraRuns: 1, extraType: 'WIDE' });
+    expect(state.inningsStates[0].striker).toBe(0);
+    state = applyDelivery(state, { batterRuns: 0, extraRuns: 1, extraType: 'NO_BALL' });
+    expect(state.inningsStates[0].striker).toBe(0);
+    state = applyDelivery(state, { batterRuns: 1, extraRuns: 1, extraType: 'NO_BALL' });
+    expect(state.inningsStates[0].striker).toBe(1);
+  });
   it('rotates strike on odd runs and at over completion', () => {
     let state = initialCricketState();
     state = applyDelivery(state, { batterRuns: 1 });

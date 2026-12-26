@@ -27,7 +27,10 @@ export type BallEvent = {
 };
 
 export class MatchService {
-  constructor(private readonly matches: MatchRepository) {}
+  constructor(
+    private readonly matches: MatchRepository,
+    private readonly afterDelivery?: (event: BallEvent) => Promise<void> | void,
+  ) {}
   listMatches(): Promise<MatchSummary[]> {
     return this.matches.listSummaries();
   }
@@ -36,13 +39,29 @@ export class MatchService {
     const sequence = seqSchema.parse(since ?? 0);
     const context = await this.matches.getSimulationContext(matchId);
     if (!context) throw new AppError(404, 'MATCH_NOT_FOUND', 'Match not found.');
-    const balls = await this.matches.ballsSince(matchId, sequence);
-    const state =
-      context.simulationState && typeof context.simulationState === 'object'
-        ? (context.simulationState as unknown as CricketState)
-        : initialCricketState(context.cycle);
-    const scoreboard = this.scoreboard(state, context.players);
-    return { balls: balls.map((ball) => ({ type: 'ball', seq: ball.sequence, ball, scoreboard })) };
+    // Rebuild from the beginning so every replayed event carries the state at
+    // that historical delivery, even when a reconnect asks for seq > 0.
+    const balls = await this.matches.ballsSince(matchId, 0);
+    let replayState = initialCricketState(context.cycle);
+    return {
+      balls: balls
+        .map((ball) => {
+          if (ball.cycle !== replayState.cycle) replayState = initialCricketState(ball.cycle);
+          replayState = applyDelivery(replayState, {
+            batterRuns: ball.batterRuns,
+            extraRuns: ball.extraRuns,
+            extraType: ball.extraType ?? undefined,
+            wicket: ball.isWicket,
+          });
+          return {
+            type: 'ball' as const,
+            seq: ball.sequence,
+            ball,
+            scoreboard: this.scoreboard(replayState, context.players),
+          };
+        })
+        .filter((event) => event.seq > sequence),
+    };
   }
   async simulate(id: string, generator: DeliveryGenerator): Promise<BallEvent> {
     const matchId = this.parseMatchId(id);
@@ -86,12 +105,14 @@ export class MatchService {
           currentOver: nextState.over,
           status: nextState.completed ? MatchStatus.COMPLETED : MatchStatus.LIVE,
         });
-        return {
+        const event: BallEvent = {
           type: 'ball',
           seq: eventBall.sequence,
           ball: eventBall,
           scoreboard: this.scoreboard(nextState, players),
         };
+        void this.afterDelivery?.(event);
+        return event;
       } catch (error) {
         if (
           attempt < 3 &&
@@ -132,7 +153,7 @@ export class MatchService {
       target: state.target,
       requiredRuns: state.target === null ? null : Math.max(0, state.target - innings.runs),
       requiredRunRate:
-        state.target === null || !innings.legalBalls
+        state.target === null || !innings.legalBalls || 120 - innings.legalBalls <= 0
           ? null
           : Number(((state.target - innings.runs) / ((120 - innings.legalBalls) / 6)).toFixed(2)),
     };

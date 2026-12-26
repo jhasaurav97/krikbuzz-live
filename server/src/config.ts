@@ -9,6 +9,10 @@ const environmentSchema = z.object({
   DATABASE_URL_UNPOOLED: z.string().url().optional(),
   JWT_SECRET: z.string().min(32).optional(),
   JWT_EXPIRES_IN_SECONDS: z.coerce.number().int().positive().default(3600),
+  LLM_API_KEY: z.string().min(1).optional(),
+  LLM_BASE_URL: z.string().url().default('https://api.openai.com/v1'),
+  LLM_MODEL: z.string().default('gpt-4o-mini'),
+  LLM_TIMEOUT_MS: z.coerce.number().int().positive().max(60000).default(8000),
 });
 
 export const environment = environmentSchema.parse(process.env);

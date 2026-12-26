@@ -4,7 +4,7 @@ AI-powered real-time cricket match centre with live scoring, predictions and fan
 
 ## Phase 3
 
-Phase 3 adds a restart-safe deterministic T20 simulator, persistent deliveries, public match/ball reads, admin-only manual simulation, and native WebSockets. The demo match is seeded LIVE with two stable fictional 11-player teams and runs one delivery every 2.5 seconds when the server is running. Predictions, chat, AI, and frontend live-score UI remain deferred.
+Phase 3/M4-M6 adds a restart-safe deterministic T20 simulator, persistent deliveries, admin-only manual simulation, native WebSockets, fan predictions/leaderboards, moderated chat, grounded Q&A, and asynchronous AI commentary. The frontend remains intentionally out of scope for this submission.
 
 ## Requirements
 
@@ -49,7 +49,7 @@ The seed requires an admin password of at least 12 characters, creates the confi
 - `POST /api/matches/:id/simulate` requires an `ADMIN` bearer token.
 - WebSocket clients connect to `/ws?matchId=demo&since=<seq>`. Messages have `type: "ball"`, an increasing `seq`, delivery/player details, and a scoreboard snapshot.
 
-Apply the checked-in Phase 3 migration with `npm run db:deploy` only after reviewing it in the target environment. The server takes a row lock, writes the delivery and continuation snapshot in one transaction, and broadcasts only after commit.
+Apply checked-in migrations with `npm run db:deploy` only after reviewing them in the target environment. The server takes a row lock, writes the delivery and continuation snapshot in one transaction, and broadcasts only after commit. Do not reset the database or edit an applied migration.
 
 ### WebSocket load test
 
@@ -59,7 +59,11 @@ With a running server and seeded database:
 npm run ws:load-test -- ws://localhost:3000/ws?matchId=demo&since=0 50 15000
 ```
 
-The script reports received/unique sequences, duplicates, missing sequence gaps, reconnects, and measured p50/p95 delivery latency. It is an integration tool and must be run against a real server; it is not a mocked test.
+The script reports per-client sequences, duplicates, gaps, selected-client reconnects, and separate replay/live p50/p95 latency. It is an integration tool and must be run against a real server; it is not a mocked test.
+
+New API contracts are `POST /api/matches/:id/predictions` with `{ innings, over, bucket }`, `GET /api/matches/:id/leaderboard`, authenticated `POST /api/matches/:id/chat` with `{ text }`, and `POST /api/matches/:id/ask` with `{ question }`. Prediction buckets are exactly `0-5`, `6-10`, and `11+`.
+
+Verification: use Node 24+, copy `.env.example` to the repository-root `.env`, run `npm install`, `npm run db:deploy`, `npm run db:seed`, `npm run lint`, `npm run type-check`, `npm test`, `npm run build`, and `npm run format:check`. Database-backed feature tests require a configured PostgreSQL database; the checked-in unit/API tests do not provision one.
 
 ## Verification
 

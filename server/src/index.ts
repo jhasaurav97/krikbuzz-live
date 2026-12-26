@@ -6,11 +6,22 @@ import { PrismaMatchRepository } from './repositories/match.repository.js';
 import { MatchService } from './services/match.service.js';
 import { WebSocketHub } from './realtime/websocket-hub.js';
 import { SimulatorService } from './services/simulator.service.js';
+import { EngagementService } from './services/engagement.service.js';
+import { llmProvider } from './services/llm.service.js';
 
-const matchService = new MatchService(new PrismaMatchRepository(prisma));
-const app = createApp({ matchService });
-const server = createServer(app);
+const engagement: EngagementService = new EngagementService(prisma, llmProvider, (matchId, event) =>
+  hub.broadcast(matchId, event),
+);
+const matchService = new MatchService(new PrismaMatchRepository(prisma), (event) =>
+  engagement.afterDelivery(event),
+);
 const hub = new WebSocketHub((matchId, since) => matchService.getBalls(matchId, since));
+const app = createApp({
+  matchService,
+  engagement,
+  broadcast: (matchId, event) => hub.broadcast(matchId, event),
+});
+const server = createServer(app);
 hub.attach(server);
 const simulator = new SimulatorService(matchService, hub);
 simulator.start();
