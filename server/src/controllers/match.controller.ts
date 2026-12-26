@@ -1,5 +1,5 @@
 import type { Request, Response } from 'express';
-import type { BallEvent, MatchService } from '../services/match.service.js';
+import type { MatchService } from '../services/match.service.js';
 import { SeededDeliveryGenerator } from '../domain/delivery-generator.js';
 import type { EngagementService } from '../services/engagement.service.js';
 
@@ -12,7 +12,6 @@ export class MatchController {
       EngagementService,
       'predict' | 'leaderboard' | 'chat' | 'chatHistory' | 'ask'
     >,
-    private readonly broadcast: (matchId: string, event: BallEvent) => void = () => {},
   ) {}
   list = async (_request: Request, response: Response): Promise<void> => {
     response.status(200).json(await this.matches.listMatches());
@@ -32,7 +31,6 @@ export class MatchController {
       typeof request.params.id === 'string' ? request.params.id : '',
       this.manualGenerator,
     );
-    if (event) this.broadcast(String(request.params.id), event);
     response.status(200).json(event);
   };
   predict = async (request: Request, response: Response): Promise<void> => {
@@ -52,7 +50,7 @@ export class MatchController {
         await this.engagement!.chat(
           String(request.params.id),
           request.auth!.id,
-          String(request.body?.text ?? ''),
+          request.body?.text,
         ),
       );
   };
@@ -63,7 +61,11 @@ export class MatchController {
     response
       .status(200)
       .json(
-        await this.engagement!.ask(String(request.params.id), String(request.body?.question ?? '')),
+        await this.engagement!.ask(
+          String(request.params.id),
+          request.body?.question,
+          request.ip ?? 'anonymous',
+        ),
       );
   };
 }

@@ -1,91 +1,119 @@
 #!/usr/bin/env node
+/* global URL, setTimeout, console */
 import WebSocket from 'ws';
 import process from 'node:process';
 
-const base = process.argv[2] ?? 'ws://localhost:3000/ws?matchId=demo&since=0';
+const base = new URL(process.argv[2] ?? 'ws://localhost:3000/ws?matchId=demo&since=0');
 const clients = Number(process.argv[3] ?? 50);
 const durationMs = Number(process.argv[4] ?? 15_000);
-const stats = {
-  received: 0,
+const start = Date.now();
+const state = Array.from({ length: clients }, () => ({
+  since: Number(base.searchParams.get('since') ?? 0),
+  expected: Number(base.searchParams.get('since') ?? 0) + 1,
+  seen: new Set(),
   duplicates: 0,
   missing: 0,
-  reconnects: 0,
-  liveLatencies: [],
+  outOfOrder: 0,
+  received: 0,
   replayLatencies: [],
-};
-const sockets = [];
-const clientStats = Array.from({ length: clients }, () => ({
-  seen: new Set(),
-  lastSeq: 0,
+  liveLatencies: [],
   reconnects: 0,
-  replaying: true,
+  socket: null,
 }));
-const start = Date.now();
+let stopping = false;
 
-for (let index = 0; index < clients; index += 1) {
-  const client = clientStats[index];
-  const socket = new WebSocket(base);
-  sockets.push(socket);
+function connect(index) {
+  const client = state[index];
+  const url = new URL(base);
+  url.searchParams.set('since', String(client.since));
+  const socket = new WebSocket(url);
+  client.socket = socket;
   socket.on('message', (raw) => {
-    const event = JSON.parse(raw.toString());
+    let event;
+    try {
+      event = JSON.parse(raw.toString());
+    } catch {
+      return;
+    }
     if (event.type !== 'ball' || typeof event.seq !== 'number') return;
-    stats.received += 1;
-    if (client.seen.has(event.seq)) stats.duplicates += 1;
+    client.received += 1;
+    if (client.seen.has(event.seq)) client.duplicates += 1;
+    if (event.seq < client.expected) client.outOfOrder += 1;
+    if (event.seq > client.expected) client.missing += event.seq - client.expected;
+    client.expected = Math.max(client.expected, event.seq + 1);
+    client.since = Math.max(client.since, event.seq);
     client.seen.add(event.seq);
-    client.lastSeq = Math.max(client.lastSeq, event.seq);
-    if (event.ball?.createdAt)
-      (client.replaying ? stats.replayLatencies : stats.liveLatencies).push(
-        Date.now() - Date.parse(event.ball.createdAt),
-      );
-    client.replaying = false;
+    const latency = event.ball?.createdAt ? Date.now() - Date.parse(event.ball.createdAt) : null;
+    if (latency !== null)
+      (event.replay === true ? client.replayLatencies : client.liveLatencies).push(latency);
   });
   socket.on('close', () => {
-    if (Date.now() - start < durationMs) {
-      stats.reconnects += 1;
+    if (!stopping && Date.now() - start < durationMs) {
       client.reconnects += 1;
-      const reconnect = new WebSocket(`${base.split('&since=')[0]}&since=${client.lastSeq}`);
-      sockets[index] = reconnect;
-      client.replaying = true;
-      reconnect.on('message', socket.listeners('message')[0]);
+      connect(index);
     }
   });
 }
 
-// Reconnect a deterministic subset, starting from each client's last sequence,
-// so replay latency is measured independently from live delivery latency.
-globalThis.setTimeout(
+for (let index = 0; index < clients; index += 1) connect(index);
+setTimeout(
   () => {
-    for (let i = 0; i < clients; i += 2) sockets[i].close();
+    for (let index = 0; index < clients; index += 2) state[index].socket?.close();
   },
   Math.max(500, durationMs / 3),
 );
 
-globalThis.setTimeout(() => {
-  for (const socket of sockets) socket.close();
-  const all = new Set(clientStats.flatMap((client) => [...client.seen]));
-  const ordered = [...all].sort((a, b) => a - b);
-  for (let index = 1; index < ordered.length; index += 1)
-    stats.missing += Math.max(0, ordered[index] - ordered[index - 1] - 1);
-  const percentile = (values, p) => {
-    const sorted = values.sort((a, b) => a - b);
-    return sorted.length
-      ? sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * p))]
-      : null;
-  };
-  globalThis.console.log(
+function percentile(values, p) {
+  const sorted = [...values].sort((a, b) => a - b);
+  return sorted.length ? sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * p))] : null;
+}
+
+setTimeout(() => {
+  stopping = true;
+  for (const client of state) client.socket?.close();
+  const allSequences = new Set(state.flatMap((client) => [...client.seen]));
+  const aggregate = state.reduce(
+    (result, client) => ({
+      received: result.received + client.received,
+      duplicates: result.duplicates + client.duplicates,
+      missing: result.missing + client.missing,
+      outOfOrder: result.outOfOrder + client.outOfOrder,
+      reconnects: result.reconnects + client.reconnects,
+      replayLatencies: [...result.replayLatencies, ...client.replayLatencies],
+      liveLatencies: [...result.liveLatencies, ...client.liveLatencies],
+    }),
+    {
+      received: 0,
+      duplicates: 0,
+      missing: 0,
+      outOfOrder: 0,
+      reconnects: 0,
+      replayLatencies: [],
+      liveLatencies: [],
+    },
+  );
+  console.log(
     JSON.stringify(
       {
         clients,
         durationMs,
-        ...stats,
-        p50LiveLatencyMs: percentile(stats.liveLatencies, 0.5),
-        p95LiveLatencyMs: percentile(stats.liveLatencies, 0.95),
-        p50ReplayLatencyMs: percentile(stats.replayLatencies, 0.5),
-        p95ReplayLatencyMs: percentile(stats.replayLatencies, 0.95),
-        uniqueSequences: all.size,
-        perClient: clientStats.map(({ seen, ...value }) => ({
-          ...value,
-          uniqueSequences: seen.size,
+        ...aggregate,
+        p50ReplayLatencyMs: percentile(aggregate.replayLatencies, 0.5),
+        p95ReplayLatencyMs: percentile(aggregate.replayLatencies, 0.95),
+        p50LiveLatencyMs: percentile(aggregate.liveLatencies, 0.5),
+        p95LiveLatencyMs: percentile(aggregate.liveLatencies, 0.95),
+        uniqueSequences: allSequences.size,
+        perClient: state.map((client) => ({
+          received: client.received,
+          duplicates: client.duplicates,
+          missing: client.missing,
+          outOfOrder: client.outOfOrder,
+          reconnects: client.reconnects,
+          uniqueSequences: client.seen.size,
+          p50ReplayLatencyMs: percentile(client.replayLatencies, 0.5),
+          p95ReplayLatencyMs: percentile(client.replayLatencies, 0.95),
+          p50LiveLatencyMs: percentile(client.liveLatencies, 0.5),
+          p95LiveLatencyMs: percentile(client.liveLatencies, 0.95),
         })),
       },
       null,

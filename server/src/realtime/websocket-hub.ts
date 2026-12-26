@@ -87,7 +87,8 @@ export class WebSocketHub {
     });
     try {
       const replay = await this.replay(matchId, since);
-      for (const event of replay.balls.sort((a, b) => a.seq - b.seq)) this.send(client, event);
+      for (const event of replay.balls.sort((a, b) => a.seq - b.seq))
+        this.send(client, { ...event, replay: true });
       client.replaying = false;
       for (const event of client.pending.sort((a, b) => a.seq - b.seq))
         if (event.seq > client.lastSeq) this.send(client, event);

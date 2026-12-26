@@ -24,13 +24,16 @@ export type BallEvent = {
   seq: number;
   ball: PublicBall;
   scoreboard: ReturnType<MatchService['scoreboard']>;
+  replay?: boolean;
 };
 
 export class MatchService {
   constructor(
     private readonly matches: MatchRepository,
     private readonly afterDelivery?: (event: BallEvent) => Promise<void> | void,
+    private readonly publish?: (event: BallEvent) => Promise<void> | void,
   ) {}
+  private publishTail: Promise<void> = Promise.resolve();
   listMatches(): Promise<MatchSummary[]> {
     return this.matches.listSummaries();
   }
@@ -39,6 +42,7 @@ export class MatchService {
     const sequence = seqSchema.parse(since ?? 0);
     const context = await this.matches.getSimulationContext(matchId);
     if (!context) throw new AppError(404, 'MATCH_NOT_FOUND', 'Match not found.');
+    if (sequence >= context.ballSequence) return { balls: [] };
     // Rebuild from the beginning so every replayed event carries the state at
     // that historical delivery, even when a reconnect asks for seq > 0.
     const balls = await this.matches.ballsSince(matchId, 0);
@@ -58,6 +62,7 @@ export class MatchService {
             seq: ball.sequence,
             ball,
             scoreboard: this.scoreboard(replayState, context.players),
+            replay: true,
           };
         })
         .filter((event) => event.seq > sequence),
@@ -111,7 +116,12 @@ export class MatchService {
           ball: eventBall,
           scoreboard: this.scoreboard(nextState, players),
         };
-        void this.afterDelivery?.(event);
+        void Promise.resolve(this.afterDelivery?.(event)).catch((error: unknown) => {
+          console.error('post-delivery work failed', error);
+        });
+        this.publishTail = this.publishTail
+          .then(() => this.publish?.(event))
+          .catch((error: unknown) => console.error('delivery publish failed', error));
         return event;
       } catch (error) {
         if (
@@ -156,6 +166,7 @@ export class MatchService {
         state.target === null || !innings.legalBalls || 120 - innings.legalBalls <= 0
           ? null
           : Number(((state.target - innings.runs) / ((120 - innings.legalBalls) / 6)).toFixed(2)),
+      completed: state.completed,
     };
   }
 

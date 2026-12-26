@@ -18,6 +18,14 @@ describe('deterministic cricket engine', () => {
     state = applyDelivery(state, { batterRuns: 1, extraRuns: 1, extraType: 'NO_BALL' });
     expect(state.inningsStates[0].striker).toBe(1);
   });
+  it('rotates only on completed physical runs beyond the mandatory penalty', () => {
+    let state = initialCricketState();
+    state = applyDelivery(state, { batterRuns: 0, extraRuns: 2, extraType: 'WIDE' });
+    expect(state.inningsStates[0].striker).toBe(1);
+    state = initialCricketState();
+    state = applyDelivery(state, { batterRuns: 0, extraRuns: 2, extraType: 'NO_BALL' });
+    expect(state.inningsStates[0].striker).toBe(1);
+  });
   it('rotates strike on odd runs and at over completion', () => {
     let state = initialCricketState();
     state = applyDelivery(state, { batterRuns: 1 });

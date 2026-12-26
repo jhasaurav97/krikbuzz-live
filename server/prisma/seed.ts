@@ -1,4 +1,4 @@
-import 'dotenv/config';
+import '../src/env.js';
 
 import bcrypt from 'bcryptjs';
 import { MatchStatus, Prisma, PrismaClient, UserRole } from '@prisma/client';

@@ -1,6 +1,5 @@
-import type { MatchService, BallEvent } from './match.service.js';
+import type { MatchService } from './match.service.js';
 import { SeededDeliveryGenerator } from '../domain/delivery-generator.js';
-import type { WebSocketHub } from '../realtime/websocket-hub.js';
 
 export class SimulatorService {
   private timer?: NodeJS.Timeout;
@@ -8,7 +7,6 @@ export class SimulatorService {
   private readonly generator = new SeededDeliveryGenerator();
   constructor(
     private readonly matches: MatchService,
-    private readonly hub: WebSocketHub,
     private readonly intervalMs = 2500,
   ) {}
   start(): void {
@@ -26,8 +24,7 @@ export class SimulatorService {
     if (this.running) return;
     this.running = true;
     try {
-      const event: BallEvent = await this.matches.simulate('demo', this.generator);
-      this.hub.broadcast('demo', event);
+      await this.matches.simulate('demo', this.generator);
     } catch (error) {
       if (!(
         error instanceof Error && ['MATCH_NOT_FOUND', 'MATCH_NOT_READY'].includes(error.message)

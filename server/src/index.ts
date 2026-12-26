@@ -12,18 +12,24 @@ import { llmProvider } from './services/llm.service.js';
 const engagement: EngagementService = new EngagementService(prisma, llmProvider, (matchId, event) =>
   hub.broadcast(matchId, event),
 );
-const matchService = new MatchService(new PrismaMatchRepository(prisma), (event) =>
-  engagement.afterDelivery(event),
+const matchService: MatchService = new MatchService(
+  new PrismaMatchRepository(prisma),
+  (event) => engagement.afterDelivery(event),
+  (event) => hub.broadcast(event.ball.matchId, { ...event, replay: false }),
 );
-const hub = new WebSocketHub((matchId, since) => matchService.getBalls(matchId, since));
+const hub: WebSocketHub = new WebSocketHub((matchId, since) =>
+  matchService.getBalls(matchId, since),
+);
 const app = createApp({
   matchService,
   engagement,
-  broadcast: (matchId, event) => hub.broadcast(matchId, event),
 });
 const server = createServer(app);
 hub.attach(server);
-const simulator = new SimulatorService(matchService, hub);
+void engagement
+  .recoverPredictionSettlements()
+  .catch((error: unknown) => console.error('prediction settlement recovery failed', error));
+const simulator = new SimulatorService(matchService);
 simulator.start();
 server.listen(environment.PORT, () => {
   console.log(`Krikbuzz Live server listening on port ${environment.PORT}`);

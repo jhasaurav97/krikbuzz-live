@@ -3,11 +3,14 @@ import { AppError } from '../lib/errors.js';
 import {
   predictionBucketSchema,
   predictionPoints,
+  predictionWindowOpen,
   type PredictionBucketValue,
 } from '../domain/prediction.js';
 import type { RealtimeEvent } from '../realtime/websocket-hub.js';
 import type { LlmProvider } from './llm.service.js';
 import type { BallEvent } from './match.service.js';
+import { constructVerifiedAnswer, type VerifiedMatchFacts } from './statistics.js';
+import { z } from 'zod';
 
 const bucketEnum: Record<PredictionBucketValue, 'ZERO_TO_FIVE' | 'SIX_TO_TEN' | 'ELEVEN_PLUS'> = {
   '0-5': 'ZERO_TO_FIVE',
@@ -17,27 +20,28 @@ const bucketEnum: Record<PredictionBucketValue, 'ZERO_TO_FIVE' | 'SIX_TO_TEN' | 
 
 export class EngagementService {
   private readonly rate = new Map<string, number[]>();
+  private readonly askRate = new Map<string, number[]>();
   constructor(
     private readonly db: PrismaClient,
     private readonly llm: LlmProvider,
     private readonly broadcast: (matchId: string, event: RealtimeEvent) => void = () => {},
   ) {}
 
-  async predict(
-    matchId: string,
-    userId: string,
-    input: { innings: number; over: number; bucket: string },
-  ) {
-    const parsedBucket = predictionBucketSchema.safeParse(input?.bucket);
+  async predict(matchId: string, userId: string, input: unknown) {
+    const parsedInput = z
+      .object({ innings: z.number().int(), over: z.number().int(), bucket: z.string() })
+      .strict()
+      .safeParse(input);
+    if (!parsedInput.success)
+      throw new AppError(422, 'INVALID_PREDICTION', 'innings, over and bucket are required.');
+    const parsedBucket = predictionBucketSchema.safeParse(parsedInput.data.bucket);
     if (!parsedBucket.success)
       throw new AppError(422, 'INVALID_PREDICTION_BUCKET', 'Bucket must be 0-5, 6-10, or 11+.');
     const bucket = parsedBucket.data;
     if (
-      !Number.isInteger(input.innings) ||
-      ![1, 2].includes(input.innings) ||
-      !Number.isInteger(input.over) ||
-      input.over < 0 ||
-      input.over >= 20
+      ![1, 2].includes(parsedInput.data.innings) ||
+      parsedInput.data.over < 0 ||
+      parsedInput.data.over >= 20
     )
       throw new AppError(422, 'INVALID_PREDICTION', 'Invalid innings or over.');
     try {
@@ -53,20 +57,32 @@ export class EngagementService {
           >`SELECT cycle, ball_sequence, current_innings, current_over FROM matches WHERE id = ${matchId} FOR UPDATE`;
           const match = rows[0];
           if (!match) throw new AppError(404, 'MATCH_NOT_FOUND', 'Match not found.');
-          if (
-            match.current_innings !== input.innings ||
-            match.current_over !== input.over ||
-            (await tx.ball.count({
-              where: { matchId, cycle: match.cycle, innings: input.innings, over: input.over },
-            }))
-          )
-            throw new AppError(409, 'PREDICTION_LOCKED', 'Predictions for this over are locked.');
+          if (match.current_innings !== parsedInput.data.innings)
+            throw new AppError(
+              422,
+              'INVALID_PREDICTION',
+              'Predictions must target the current innings.',
+            );
+          const currentOverBalls = await tx.ball.count({
+            where: {
+              matchId,
+              cycle: match.cycle,
+              innings: match.current_innings,
+              over: match.current_over,
+            },
+          });
+          if (!predictionWindowOpen(match.current_over, currentOverBalls, parsedInput.data.over))
+            throw new AppError(
+              409,
+              'PREDICTION_LOCKED',
+              'Predictions are only open for the current or immediately upcoming over.',
+            );
           return tx.prediction.create({
             data: {
               matchId,
               cycle: match.cycle,
-              innings: input.innings,
-              over: input.over,
+              innings: parsedInput.data.innings,
+              over: parsedInput.data.over,
               bucket: bucketEnum[bucket],
               predictedById: userId,
             },
@@ -102,44 +118,65 @@ export class EngagementService {
   }
 
   async settleOver(matchId: string, cycle: number, innings: number, over: number) {
-    await this.db.$transaction(
-      async (tx) => {
-        const balls = await tx.ball.findMany({
-          where: { matchId, cycle, innings, over },
-          select: { batterRuns: true, extraRuns: true },
+    let lastError: unknown;
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      try {
+        await this.db.$transaction(
+          async (tx) => {
+            const balls = await tx.ball.findMany({
+              where: { matchId, cycle, innings, over },
+              select: { batterRuns: true, extraRuns: true },
+            });
+            const total = balls.reduce((sum, ball) => sum + ball.batterRuns + ball.extraRuns, 0);
+            const actual: PredictionBucketValue = total <= 5 ? '0-5' : total <= 10 ? '6-10' : '11+';
+            const predictions = await tx.prediction.findMany({
+              where: { matchId, cycle, innings, over, resolvedAt: null },
+            });
+            for (const prediction of predictions) {
+              const predicted =
+                prediction.bucket === 'ZERO_TO_FIVE'
+                  ? '0-5'
+                  : prediction.bucket === 'SIX_TO_TEN'
+                    ? '6-10'
+                    : '11+';
+              const points = predictionPoints(predicted, actual);
+              await tx.prediction.updateMany({
+                where: { id: prediction.id, resolvedAt: null },
+                data: { awardedPoints: points, resolvedAt: new Date() },
+              });
+            }
+          },
+          { isolationLevel: 'Serializable', maxWait: 5000, timeout: 10000 },
+        );
+        this.broadcast(matchId, {
+          type: 'leaderboard',
+          leaderboard: await this.leaderboard(matchId),
         });
-        const total = balls.reduce((sum, ball) => sum + ball.batterRuns + ball.extraRuns, 0);
-        const actual: PredictionBucketValue = total <= 5 ? '0-5' : total <= 10 ? '6-10' : '11+';
-        const predictions = await tx.prediction.findMany({
-          where: { matchId, cycle, innings, over, resolvedAt: null },
-        });
-        for (const prediction of predictions) {
-          const predicted =
-            prediction.bucket === 'ZERO_TO_FIVE'
-              ? '0-5'
-              : prediction.bucket === 'SIX_TO_TEN'
-                ? '6-10'
-                : '11+';
-          const points = predictionPoints(predicted, actual);
-          await tx.prediction.updateMany({
-            where: { id: prediction.id, resolvedAt: null },
-            data: { awardedPoints: points, resolvedAt: new Date() },
-          });
-        }
-      },
-      { isolationLevel: 'Serializable' },
-    );
-    this.broadcast(matchId, { type: 'leaderboard', leaderboard: await this.leaderboard(matchId) });
+        return;
+      } catch (error) {
+        lastError = error;
+        if (!(error instanceof Error && /P2034|serialization|deadlock/i.test(error.message)))
+          throw error;
+        await new Promise((resolve) => setTimeout(resolve, 25 * (attempt + 1)));
+      }
+    }
+    throw lastError instanceof Error ? lastError : new Error('PREDICTION_SETTLEMENT_FAILED');
   }
 
   async afterDelivery(event: BallEvent) {
-    if (event.ball.isLegalDelivery && event.scoreboard.legalDeliveries % 6 === 0)
-      await this.settleOver(
+    const overComplete = event.ball.isLegalDelivery && event.scoreboard.legalDeliveries % 6 === 0;
+    const inningsComplete =
+      event.scoreboard.completed || event.scoreboard.innings !== event.ball.innings;
+    if (overComplete || inningsComplete) {
+      void this.settleOver(
         event.ball.matchId,
         event.ball.cycle,
         event.ball.innings,
         event.ball.over,
+      ).catch((error: unknown) =>
+        console.error('prediction settlement failed; recovery will retry', error),
       );
+    }
     void this.llm
       .commentary({
         batterRuns: event.ball.batterRuns,
@@ -159,10 +196,43 @@ export class EngagementService {
       .catch(() => undefined);
   }
 
-  async chat(matchId: string, userId: string, text: string) {
-    const body = text.trim();
-    if (!body || body.length > 500)
+  async recoverPredictionSettlements() {
+    const pending = await this.db.prediction.groupBy({
+      by: ['matchId', 'cycle', 'innings', 'over'],
+      where: { resolvedAt: null },
+    });
+    for (const group of pending) {
+      const match = await this.db.match.findUnique({
+        where: { id: group.matchId },
+        select: { cycle: true, currentInnings: true, status: true },
+      });
+      if (!match) continue;
+      const balls = await this.db.ball.findMany({
+        where: {
+          matchId: group.matchId,
+          cycle: group.cycle,
+          innings: group.innings,
+          over: group.over,
+        },
+        select: { isLegalDelivery: true },
+      });
+      const complete =
+        balls.filter((ball) => ball.isLegalDelivery).length >= 6 ||
+        group.cycle < match.cycle ||
+        match.currentInnings > group.innings ||
+        match.status === 'COMPLETED';
+      if (complete)
+        await this.settleOver(group.matchId, group.cycle, group.innings, group.over).catch(
+          (error: unknown) => console.error('prediction recovery failed', error),
+        );
+    }
+  }
+
+  async chat(matchId: string, userId: string, text: unknown) {
+    const parsedText = z.string().trim().min(1).max(500).safeParse(text);
+    if (!parsedText.success)
       throw new AppError(422, 'INVALID_CHAT', 'Chat text must be 1-500 characters.');
+    const body = parsedText.data;
     const now = Date.now(),
       recent = (this.rate.get(userId) ?? []).filter((timestamp) => now - timestamp < 10_000);
     if (recent.length >= 5)
@@ -201,25 +271,84 @@ export class EngagementService {
   chatHistory(matchId: string) {
     return this.db.chatMessage.findMany({
       where: { matchId },
-      orderBy: { createdAt: 'asc' },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
       take: 200,
       include: { author: { select: { id: true, name: true } } },
     });
   }
 
-  async ask(matchId: string, question: string) {
-    const facts = await this.db.ball.aggregate({
-      where: { matchId },
-      _count: { _all: true },
-      _sum: { batterRuns: true, extraRuns: true },
+  async ask(matchId: string, question: unknown, requesterKey = 'anonymous') {
+    const parsed = z.string().trim().min(3).max(300).safeParse(question);
+    if (!parsed.success)
+      throw new AppError(422, 'INVALID_QUESTION', 'Question must be 3-300 characters.');
+    const now = Date.now();
+    const recent = (this.askRate.get(requesterKey) ?? []).filter(
+      (timestamp) => now - timestamp < 60_000,
+    );
+    if (recent.length >= 10)
+      throw new AppError(429, 'AI_RATE_LIMITED', 'AI question rate limit exceeded.');
+    recent.push(now);
+    this.askRate.set(requesterKey, recent);
+    const match = await this.db.match.findUnique({
+      where: { id: matchId },
+      select: {
+        cycle: true,
+        currentInnings: true,
+        simulationState: true,
+        players: { select: { player: { select: { id: true, name: true, team: true } } } },
+      },
     });
-    try {
-      const answer = await this.llm.answer({ question: question.trim().slice(0, 500), facts });
+    if (!match) throw new AppError(404, 'MATCH_NOT_FOUND', 'Match not found.');
+    const balls = await this.db.ball.findMany({
+      where: { matchId, cycle: match.cycle },
+      select: {
+        innings: true,
+        batterRuns: true,
+        extraRuns: true,
+        isLegalDelivery: true,
+        isWicket: true,
+        strikerId: true,
+      },
+    });
+    const teamNames = [...new Set(match.players.map((link) => link.player.team))];
+    const innings = ([1, 2] as const).map((inningsNumber) => {
+      const rows = balls.filter((ball) => ball.innings === inningsNumber);
+      const runs = rows.reduce((sum, ball) => sum + ball.batterRuns + ball.extraRuns, 0);
+      const legalBalls = rows.filter((ball) => ball.isLegalDelivery).length;
       return {
-        answer: answer ?? 'I can only answer questions supported by verified match statistics.',
+        innings: inningsNumber,
+        team: teamNames[inningsNumber - 1] ?? `Innings ${inningsNumber}`,
+        runs,
+        wickets: rows.filter((ball) => ball.isWicket).length,
+        legalBalls,
+        runRate: legalBalls ? Number((runs / (legalBalls / 6)).toFixed(2)) : 0,
       };
-    } catch {
-      throw new AppError(503, 'AI_UNAVAILABLE', 'AI service is temporarily unavailable.');
-    }
+    });
+    const playerStats = match.players.map((link) => {
+      const playerBalls = balls.filter((ball) => ball.strikerId === link.player.id);
+      return {
+        id: link.player.id,
+        name: link.player.name,
+        team: link.player.team,
+        runs: playerBalls.reduce((sum, ball) => sum + ball.batterRuns, 0),
+        wickets: playerBalls.filter((ball) => ball.isWicket).length,
+      };
+    });
+    const state =
+      match.simulationState && typeof match.simulationState === 'object'
+        ? (match.simulationState as { target?: unknown })
+        : {};
+    const facts: VerifiedMatchFacts = {
+      cycle: match.cycle,
+      innings,
+      players: playerStats,
+      currentInnings: match.currentInnings,
+      target: typeof state.target === 'number' ? state.target : null,
+    };
+    return {
+      answer:
+        constructVerifiedAnswer(parsed.data, facts) ??
+        'I can only answer questions supported by verified current-cycle match statistics.',
+    };
   }
 }

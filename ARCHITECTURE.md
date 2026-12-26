@@ -51,7 +51,7 @@ Each ball commit uses one serializable transaction:
 3. Insert the ball with the locked cycle/state and update the match row before committing. The `@@unique([matchId, sequence])` constraint is the final duplicate-sequence guard during retries or unexpected concurrent writers.
 4. The unique sequence constraint is the final duplicate guard; bounded retries handle transient serialization/unique conflicts.
 
-On restart, the simulator reads the persisted snapshot and sequence rather than relying on process memory. WebSocket replay buffers live events while history is replayed, then flushes ordered events above the last sent sequence. Fan-out reuses one committed event and performs no per-client database query.
+On restart, the simulator reads the persisted snapshot and sequence rather than relying on process memory. WebSocket replay buffers live events while history is replayed, then flushes ordered events above the last sent sequence. `MatchService` serializes publication after commit, so automatic and admin-triggered deliveries cannot broadcast out of sequence. Replay events are explicitly marked. Historical scoreboards still require a scan because no applied migration stores per-ball state snapshots; reconnects already at the current sequence return without scanning.
 
 ## Database workflow
 
@@ -59,6 +59,6 @@ Neon application traffic uses the pooled `DATABASE_URL`. Prisma migrations shoul
 
 ## Current limitations
 
-Predictions lock on the match row before the first delivery of an over, including illegal deliveries, and are settled once using batter runs plus extras. Chat is persisted only after provider moderation approves it and is rate-limited per user. `LlmProvider` keeps credentials server-side and isolates moderation, commentary, and grounded Q&A from scoring. AI commentary is best-effort and asynchronous: provider failures do not block or fabricate a fallback commentary line.
+Predictions lock on the match row before the first delivery of an over, including illegal deliveries, and fans may target the immediately upcoming over while the current over is active. Settlement is idempotent, retried for serialization failures, and recovered on startup for completed overs/innings. Chat is persisted only after provider moderation approves it and is rate-limited per user. `LlmProvider` keeps credentials server-side and isolates moderation, commentary, and grounded Q&A from scoring. AI commentary is best-effort and asynchronous: provider failures do not block or fabricate a fallback commentary line. Q&A answers are constructed from current-cycle deterministic facts (team scores, overs, rates, target, player runs, and top scorer); unsupported questions are refused.
 
 The load test keeps a separate sequence set for every client and reconnects every second client from its last sequence. Replay and live latency are reported separately. A real PostgreSQL database is required to verify transaction isolation, row locks, and concurrent prediction races; those database tests are documented but not executed in the local unit suite.

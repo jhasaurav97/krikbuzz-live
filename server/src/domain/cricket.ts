@@ -1,6 +1,8 @@
 export type DeliveryInput = {
   batterRuns: number;
   extraRuns?: number;
+  /** Completed physical runs, excluding mandatory wide/no-ball penalty runs. */
+  physicalRuns?: number;
   extraType?: 'WIDE' | 'NO_BALL' | 'BYE' | 'LEG_BYE' | 'PENALTY';
   wicket?: boolean;
 };
@@ -63,7 +65,12 @@ export function applyDelivery(state: CricketState, input: DeliveryInput): Cricke
   }
 
   const strikeRuns =
-    input.extraType === 'WIDE' || input.extraType === 'NO_BALL' ? input.batterRuns : runs;
+    input.physicalRuns ??
+    (input.extraType === 'WIDE'
+      ? Math.max(0, extraRuns - 1)
+      : input.extraType === 'NO_BALL'
+        ? input.batterRuns + Math.max(0, extraRuns - 1)
+        : runs);
   if (strikeRuns % 2 === 1)
     [current.striker, current.nonStriker] = [current.nonStriker, current.striker];
 

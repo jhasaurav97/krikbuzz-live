@@ -13,3 +13,14 @@ export function predictionPoints(
   const rank = (value: PredictionBucketValue) => PREDICTION_BUCKETS.indexOf(value);
   return Math.abs(rank(predicted) - rank(actual)) === 1 ? 3 : 0;
 }
+
+export function predictionWindowOpen(
+  currentOver: number,
+  currentOverBallCount: number,
+  targetOver: number,
+): boolean {
+  return (
+    (targetOver === currentOver && currentOverBallCount === 0) ||
+    (targetOver === currentOver + 1 && currentOverBallCount > 0 && currentOver < 19)
+  );
+}

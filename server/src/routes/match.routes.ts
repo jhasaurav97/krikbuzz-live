@@ -5,16 +5,14 @@ import { asyncHandler } from '../middleware/async-handler.js';
 import { authenticate, requireRole } from '../middleware/auth.js';
 import type { MatchService } from '../services/match.service.js';
 import type { EngagementService } from '../services/engagement.service.js';
-import type { RealtimeEvent } from '../realtime/websocket-hub.js';
 
 export function createMatchRouter(
   matchService: Pick<MatchService, 'listMatches'> &
     Partial<Pick<MatchService, 'getBalls' | 'simulate'>>,
   engagement?: Pick<EngagementService, 'predict' | 'leaderboard' | 'chat' | 'chatHistory' | 'ask'>,
-  broadcast: (matchId: string, event: RealtimeEvent) => void = () => {},
 ): Router {
   const router = Router();
-  const controller = new MatchController(matchService, engagement, broadcast);
+  const controller = new MatchController(matchService, engagement);
   router.get('/', asyncHandler(controller.list));
   router.get('/:id/balls', asyncHandler(controller.balls));
   router.post(

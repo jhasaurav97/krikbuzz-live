@@ -30,7 +30,7 @@ The client runs on `http://localhost:5173` and proxies `/api` and `/ws` to the s
 5. Apply the checked-in migration with `npm run db:deploy`.
 6. Provision the demo match and admin account with the secure seed command below.
 
-Prisma application queries use `DATABASE_URL`; migrations use `DATABASE_URL_UNPOOLED` so PgBouncer is not used for session-sensitive schema work. Do not commit `.env` or seed credentials.
+Prisma application queries use `DATABASE_URL`; migrations use `DATABASE_URL_UNPOOLED` so PgBouncer is not used for session-sensitive schema work. Runtime and seed code explicitly resolve the repository-root `.env`; Prisma CLI commands should also be run from the repository root/workspace. Do not commit `.env` or seed credentials.
 
 ### Secure admin seed
 
@@ -47,7 +47,7 @@ The seed requires an admin password of at least 12 characters, creates the confi
 - `GET /api/matches` is public and returns match summaries with a persisted scoreboard snapshot.
 - `GET /api/matches/:id/balls?since=0` is public and returns `{ "balls": [...] }` in ascending `seq` order.
 - `POST /api/matches/:id/simulate` requires an `ADMIN` bearer token.
-- WebSocket clients connect to `/ws?matchId=demo&since=<seq>`. Messages have `type: "ball"`, an increasing `seq`, delivery/player details, and a scoreboard snapshot.
+- WebSocket clients connect to `/ws?matchId=demo&since=<seq>`. Messages have `type: "ball"`, an increasing `seq`, delivery/player details, a scoreboard snapshot, and `replay: true|false` for latency/reconnect diagnostics.
 
 Apply checked-in migrations with `npm run db:deploy` only after reviewing them in the target environment. The server takes a row lock, writes the delivery and continuation snapshot in one transaction, and broadcasts only after commit. Do not reset the database or edit an applied migration.
 
