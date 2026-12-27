@@ -15,6 +15,8 @@ Prisma ORM → Neon-compatible PostgreSQL
 
 Authentication is deliberately implemented in the Express server. Password hashes stay in PostgreSQL and are never copied into API response DTOs. JWTs carry the user id, email, and role; bearer authentication validates the signature, expiry, and role claim before protected routes run.
 
+The browser client is a Vite-built React application. It keeps the JWT in session storage, sends it only as a bearer token to protected routes, and never receives provider credentials. In production Express serves `client/dist`, keeping REST and WebSocket traffic same-origin; in development Vite proxies `/api` and `/ws` to port 3000. The client starts each WebSocket at the last accepted sequence, rejects duplicate/stale balls, replays missed balls in order, and reconnects with bounded exponential backoff plus jitter. Smart Catch-Up derives its summary from recovered deliveries without an AI call.
+
 ## Server modules
 
 - `routes/` defines HTTP paths and middleware composition.
@@ -59,6 +61,8 @@ Neon application traffic uses the pooled `DATABASE_URL`. Prisma migrations shoul
 
 ## Current limitations
 
-Predictions lock on the match row before the first delivery of an over, including illegal deliveries, and fans may target the immediately upcoming over while the current over is active. Settlement is idempotent, retried for serialization failures, and recovered on startup for completed overs/innings. Chat is persisted only after provider moderation approves it and is rate-limited per user. `LlmProvider` keeps credentials server-side and isolates moderation, commentary, and grounded Q&A from scoring. AI commentary is best-effort and asynchronous: provider failures do not block or fabricate a fallback commentary line. Q&A answers are constructed from current-cycle deterministic facts (team scores, overs, rates, target, player runs, and top scorer); unsupported questions are refused.
+The UI renders the public match list returned by the API and defaults to the live match; it does not include an admin scoring console. Browser session storage is used for the short-lived access token; production should use HTTPS, a strict CSP, and appropriate reverse-proxy security headers.
+
+Predictions lock on the match row before the first delivery of an over, including illegal deliveries, and fans may target the immediately upcoming over while the current over is active. Settlement is idempotent, retried for serialization failures, and recovered on startup for completed overs/innings. Chat is persisted only after provider moderation approves it and is rate-limited per user. `LlmProvider` keeps credentials server-side and isolates moderation, commentary, and grounded Q&A from scoring. AI commentary is best-effort and asynchronous: provider failures do not block scoring; cached duplicate facts are coalesced and unavailable commentary uses an explicitly labeled deterministic fallback. Q&A answers are constructed from current-cycle deterministic facts (team scores, overs, rates, target, player runs, and top scorer); unsupported questions are refused.
 
 The load test keeps a separate sequence set for every client and reconnects every second client from its last sequence. Replay and live latency are reported separately. A real PostgreSQL database is required to verify transaction isolation, row locks, and concurrent prediction races; those database tests are documented but not executed in the local unit suite.

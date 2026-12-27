@@ -1,4 +1,6 @@
 import express from 'express';
+import fs from 'node:fs';
+import path from 'node:path';
 
 import { prisma } from './lib/prisma.js';
 import { errorHandler } from './middleware/error-handler.js';
@@ -35,6 +37,14 @@ export function createApp(dependencies: AppDependencies = {}) {
   application.use('/api/auth', createAuthRouter(authService));
   application.use('/api/matches', createMatchRouter(matchService, engagement));
   application.use(errorHandler);
+
+  const clientDist = path.resolve(process.cwd(), 'client', 'dist');
+  if (fs.existsSync(clientDist)) {
+    application.use(express.static(clientDist, { index: 'index.html' }));
+    application.get('/{*splat}', (_request, response) =>
+      response.sendFile(path.join(clientDist, 'index.html')),
+    );
+  }
 
   return application;
 }

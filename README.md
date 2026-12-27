@@ -2,9 +2,9 @@
 
 AI-powered real-time cricket match centre with live scoring, predictions and fan engagement.
 
-## Phase 3
+## Current release
 
-Phase 3/M4-M6 adds a restart-safe deterministic T20 simulator, persistent deliveries, admin-only manual simulation, native WebSockets, fan predictions/leaderboards, moderated chat, grounded Q&A, and asynchronous AI commentary. The frontend remains intentionally out of scope for this submission.
+The release includes a mobile-first React/Tailwind match centre over the Phase 3 backend: live scoreboards, ball-by-ball AI commentary, reconnect-safe replay, deterministic Smart Catch-Up, predictions, leaderboard, moderated chat, grounded Match AI, and signup/login/logout.
 
 ## Requirements
 
@@ -20,6 +20,15 @@ npm run dev
 ```
 
 The client runs on `http://localhost:5173` and proxies `/api` and `/ws` to the server on `http://localhost:3000`.
+
+For production, build both workspaces and start the compiled Express server from the repository root:
+
+```bash
+npm run build
+npm start
+```
+
+Express serves `client/dist` and exposes REST, WebSocket upgrades, and `/api/health` on the same origin. Deploy behind HTTPS for secure `wss://` connections; the client selects `wss` automatically. Vite development proxy behavior is unchanged.
 
 ## Database configuration
 
@@ -63,7 +72,7 @@ The script reports per-client sequences, duplicates, gaps, selected-client recon
 
 New API contracts are `POST /api/matches/:id/predictions` with `{ innings, over, bucket }`, `GET /api/matches/:id/leaderboard`, authenticated `POST /api/matches/:id/chat` with `{ text }`, and `POST /api/matches/:id/ask` with `{ question }`. Prediction buckets are exactly `0-5`, `6-10`, and `11+`.
 
-Verification: use Node 24+, copy `.env.example` to the repository-root `.env`, run `npm install`, `npm run db:deploy`, `npm run db:seed`, `npm run lint`, `npm run type-check`, `npm test`, `npm run build`, and `npm run format:check`. Database-backed feature tests require a configured PostgreSQL database; the checked-in unit/API tests do not provision one.
+Verification: use the fnm-managed Node 24.21.0, copy `.env.example` to the repository-root `.env`, run `npm install`, `npm run db:deploy`, `npm run db:seed`, `npm run lint`, `npm run type-check`, `npm test`, `npm run build`, and `npm run format:check`. Database-backed feature tests require a configured PostgreSQL database; the checked-in unit/API tests do not provision one.
 
 ## Verification
 

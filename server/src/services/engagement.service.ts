@@ -21,11 +21,62 @@ const bucketEnum: Record<PredictionBucketValue, 'ZERO_TO_FIVE' | 'SIX_TO_TEN' | 
 export class EngagementService {
   private readonly rate = new Map<string, number[]>();
   private readonly askRate = new Map<string, number[]>();
+  private readonly commentaryCache = new Map<string, string>();
+  private readonly commentaryInFlight = new Map<string, Promise<string>>();
+  private readonly commentaryQueue: Array<{
+    key: string;
+    input: Parameters<LlmProvider['commentary']>[0];
+    resolve: (text: string) => void;
+  }> = [];
+  private commentaryActive = 0;
   constructor(
     private readonly db: PrismaClient,
     private readonly llm: LlmProvider,
     private readonly broadcast: (matchId: string, event: RealtimeEvent) => void = () => {},
   ) {}
+
+  private deterministicCommentary(input: Parameters<LlmProvider['commentary']>[0]) {
+    const runs = input.batterRuns + input.extraRuns;
+    if (input.wicket) return 'Deterministic fallback: wicket recorded on this delivery.';
+    if (input.extraRuns > 0)
+      return `Deterministic fallback: ${input.extraRuns} extra run${input.extraRuns === 1 ? '' : 's'} recorded.`;
+    return `Deterministic fallback: delivery recorded for ${runs} run${runs === 1 ? '' : 's'}.`;
+  }
+
+  private drainCommentary() {
+    if (this.commentaryActive >= 1 || !this.commentaryQueue.length) return;
+    this.commentaryActive += 1;
+    const request = this.commentaryQueue.shift()!;
+    void this.llm
+      .commentary(request.input)
+      .then(request.resolve, () => request.resolve(this.deterministicCommentary(request.input)))
+      .finally(() => {
+        this.commentaryActive -= 1;
+        this.drainCommentary();
+      });
+  }
+
+  private commentaryFor(input: Parameters<LlmProvider['commentary']>[0]) {
+    const key = JSON.stringify(input);
+    const cached = this.commentaryCache.get(key);
+    if (cached) return Promise.resolve(cached);
+    const pending = this.commentaryInFlight.get(key);
+    if (pending) return pending;
+    const promise = new Promise<string>((resolve) => {
+      this.commentaryQueue.push({ key, input, resolve });
+      this.drainCommentary();
+    }).then((text) => {
+      if (!text.startsWith('Deterministic fallback:')) {
+        this.commentaryCache.set(key, text);
+        if (this.commentaryCache.size > 256)
+          this.commentaryCache.delete(this.commentaryCache.keys().next().value!);
+      }
+      return text;
+    });
+    this.commentaryInFlight.set(key, promise);
+    void promise.finally(() => this.commentaryInFlight.delete(key));
+    return promise;
+  }
 
   async predict(matchId: string, userId: string, input: unknown) {
     const parsedInput = z
@@ -177,13 +228,12 @@ export class EngagementService {
         console.error('prediction settlement failed; recovery will retry', error),
       );
     }
-    void this.llm
-      .commentary({
-        batterRuns: event.ball.batterRuns,
-        extraRuns: event.ball.extraRuns,
-        extraType: event.ball.extraType,
-        wicket: event.ball.isWicket,
-      })
+    void this.commentaryFor({
+      batterRuns: event.ball.batterRuns,
+      extraRuns: event.ball.extraRuns,
+      extraType: event.ball.extraType,
+      wicket: event.ball.isWicket,
+    })
       .then(async (text) => {
         await this.db.ball.update({ where: { id: event.ball.id }, data: { aiCommentary: text } });
         this.broadcast(event.ball.matchId, {
